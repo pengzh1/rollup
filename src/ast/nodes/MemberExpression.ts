@@ -2,6 +2,7 @@ import type MagicString from 'magic-string';
 import type { AstContext } from '../../Module';
 import type { NormalizedTreeshakingOptions } from '../../rollup/types';
 import { BLANK, EMPTY_ARRAY } from '../../utils/blank';
+import { escapeExportName } from '../../utils/exportNames';
 import { LOGLEVEL_WARN } from '../../utils/logging';
 import { logIllegalImportReassignment, logMissingExport } from '../../utils/logs';
 import type { NodeRenderOptions, RenderOptions } from '../../utils/renderHelpers';
@@ -649,6 +650,13 @@ export default class MemberExpression
 	}
 }
 
+function hasExplicitExport(module: AstContext['module'], exportName: string): boolean {
+	const [variable] = module.getVariableForExportName(escapeExportName(exportName), {
+		onlyExplicit: true
+	});
+	return variable !== null;
+}
+
 function resolveNamespaceVariables(
 	baseVariable: Variable,
 	path: PathWithPositions,
@@ -658,6 +666,14 @@ function resolveNamespaceVariables(
 	if (!baseVariable.isNamespace || baseVariable instanceof ExternalVariable) return null;
 	const exportName = path[0].key;
 	const [variable, options] = (baseVariable as NamespaceVariable).context.traceExport(exportName);
+	if (
+		variable instanceof ExternalVariable &&
+		!hasExplicitExport((baseVariable as NamespaceVariable).context.module, exportName)
+	) {
+		// Names reexported from an external module via `export *` have an unknown export
+		// set, so accessing such a member keeps the access on the namespace object.
+		return null;
+	}
 	if (!variable) {
 		if (path.length === 1) {
 			const fileName = (baseVariable as NamespaceVariable).context.fileName;
